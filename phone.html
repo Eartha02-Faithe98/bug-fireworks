@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>發射我的 Bug</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#04161c">
+<style>
+:root{color-scheme:dark;--c:#ff6b4a;--ink:#f3f7f2;--soft:#a9c4c4;--line:#2b5860;--panel:#0a2a32;
+--sans:"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;--mono:ui-monospace,"SF Mono","Roboto Mono",Consolas,"Noto Sans TC","PingFang TC",monospace}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{margin:0;background:linear-gradient(#031117,#08303a 62%,#1c5f66);color:var(--ink);font:16px/1.5 var(--sans);overscroll-behavior:none}
+main{min-height:100%;max-width:520px;margin:auto;display:flex;flex-direction:column;gap:14px;padding:max(18px,env(safe-area-inset-top)) 18px max(18px,env(safe-area-inset-bottom))}
+h1{margin:0;font-size:26px;line-height:1.15;font-weight:800}
+input{width:100%;height:58px;padding:0 16px;border:2px solid var(--line);border-radius:12px;background:#05191f;color:var(--ink);font:600 19px var(--mono)}
+input::placeholder{color:#86a5a6}
+button{font:600 15px var(--sans);color:var(--ink);cursor:pointer}
+:focus-visible{outline:3px solid #fff;outline-offset:2px}
+#ideas{display:flex;gap:8px;overflow-x:auto;margin:0 -18px;padding:2px 18px;scrollbar-width:none}
+#ideas::-webkit-scrollbar{display:none}
+#ideas button{flex:none;min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:22px;background:var(--panel)}
+fieldset{border:0;margin:0;padding:0;display:flex;align-items:center;justify-content:space-between;gap:4px}
+legend{float:left;white-space:nowrap;font-size:15px;color:var(--soft);margin-right:6px}
+fieldset label{width:44px;height:44px;display:grid;place-items:center;cursor:pointer}
+fieldset input{position:absolute;opacity:0;width:1px;height:1px}
+fieldset span{width:28px;height:28px;border-radius:50%;background:var(--k);border:3px solid transparent;background-clip:padding-box}
+fieldset input:checked+span{width:38px;height:38px;border-color:#fff}
+fieldset input:focus-visible+span{outline:3px solid #fff;outline-offset:2px}
+#pad{position:relative;flex:1;min-height:240px;border:0;border-radius:20px;background:rgba(3,17,23,.5);touch-action:none;user-select:none;-webkit-user-select:none;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;padding:0 16px 26px;font-family:var(--sans)}
+#hint{position:absolute;top:18px;left:16px;right:16px;font-size:19px;font-weight:800;line-height:1.35;text-align:center}
+#hint small{display:block;font-size:15px;font-weight:500;color:var(--soft)}
+#rocket{max-width:100%;padding:14px 20px;border-radius:14px;background:var(--c);color:#1c0a05;font:700 20px/1.3 var(--mono);overflow-wrap:anywhere;position:relative;will-change:transform}
+#rocket::after{content:"";position:absolute;left:50%;top:100%;width:16px;height:22px;margin-left:-8px;background:#ffd166;clip-path:polygon(0 0,100% 0,50% 100%)}
+.go #rocket{transition:transform .5s cubic-bezier(.5,0,.9,.5),opacity .5s;transform:translateY(-110vh)!important;opacity:0}
+.busy #rocket{visibility:hidden}.busy.go #rocket{visibility:visible}
+#arrow{width:34px;height:34px;margin-bottom:14px;opacity:.8;animation:up 1.5s infinite}
+.busy #arrow{visibility:hidden}
+@keyframes up{0%{transform:translateY(10px);opacity:0}50%{opacity:.9}100%{transform:translateY(-12px);opacity:0}}
+#send{min-height:52px;border:1px solid var(--line);border-radius:12px;background:var(--panel);font-size:17px}
+#send:disabled{opacity:.5}
+@media(prefers-reduced-motion:reduce){#arrow{animation:none}.go #rocket{transition:opacity .2s;transform:none!important}}
+</style>
+</head>
+<body>
+<main>
+  <h1>今年最想炸掉什麼 Bug？</h1>
+  <input id="bug" maxlength="40" aria-label="今年最想炸掉的 Bug" placeholder="例如：週五下午部署" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done">
+  <div id="ideas" aria-label="靈感"></div>
+  <fieldset id="colors"><legend>顏色</legend></fieldset>
+  <div id="pad">
+    <div id="hint" role="status" aria-live="polite"></div>
+    <svg id="arrow" viewBox="0 0 34 34" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 21 17 10l11 11"/></svg>
+    <div id="rocket"></div>
+  </div>
+  <button id="send" type="button">不想滑，直接發射</button>
+</main>
+<script>
+{
+const $=id=>document.getElementById(id);
+const COLORS=[['#ff6b4a','珊瑚紅'],['#ffd166','金黃'],['#6ee7c0','薄荷綠'],['#6cc8ff','天藍'],['#ff8fb1','粉紅'],['#fff1cf','米白'],['#c6f06a','萊姆綠']];
+const IDEAS=['週五下午部署','需求又改了','NullPointerException','merge conflict','在我電腦上可以跑','while (true)','時區又算錯了','404 Not Found'];
+const get=k=>{ try{ return localStorage.getItem('bugfw-'+k) }catch{ return null } }, put=(k,v)=>{ try{ localStorage.setItem('bugfw-'+k,v) }catch{} };
+let device=get('device'); if(!/^[a-z0-9]{12,40}$/.test(device||'')){ device=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>(b%36).toString(36)).join(''); put('device',device) }
+let color=Number(get('color')??Math.floor(Math.random()*7)); if(!(color>=0&&color<7)) color=0;
+let state='ready', shot=0, fails=0, server={open:true,mode:'idle',screen:true}, timer, noteUntil=0;
+
+function say(a,b=''){ $('hint').replaceChildren(a); if(b){ const s=document.createElement('small'); s.textContent=b; $('hint').append(s) } }
+function paint(){
+  document.documentElement.style.setProperty('--c',COLORS[color][0]);
+  $('rocket').textContent=$('bug').value.trim()||'先寫下一個 Bug';
+  const busy=state!=='ready'; $('pad').classList.toggle('busy',busy); $('send').disabled=busy;
+  if(Date.now()<noteUntil) return;
+  if(fails>1) say('連線中斷，正在重試','請確認手機還連著現場的 Wi-Fi');
+  else if(state==='sending') say('點火中');
+  else if(state==='waiting') server.mode==='count'?say('倒數中，看大螢幕！','你的 Bug 會在歸零時一起升空'):server.ahead>0?say(`前面還有 ${server.ahead} 發`,'輪到你時手機會提醒'):say('準備升空，看大螢幕！');
+  else if(!server.screen) say('大螢幕還沒準備好','稍等一下就能發射');
+  else if(!server.open) say('主持人暫停了發射','等一下再來一發');
+  else if(server.mode==='count') say('倒數中！','現在發射，歸零時一起升空');
+  else if(server.mode==='finale') say('新年快樂！','繼續往上滑，一起放煙火');
+  else say('往上滑，發射','滑得越快，煙火越大');
+}
+function note(a,b,ms=2600){ noteUntil=0; paint(); say(a,b); noteUntil=Date.now()+ms; setTimeout(paint,ms+20) }
+async function call(url,body){
+  const stop=new AbortController(), t=setTimeout(()=>stop.abort(),6000);
+  try{ const r=await fetch(url,{signal:stop.signal,cache:'no-store',...(body&&{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})}); return {ok:r.ok,...await r.json()} } finally{ clearTimeout(t) }
+}
+async function fire(power){
+  if(state!=='ready') return; const text=$('bug').value.trim();
+  if(!text){ note('先寫下一個 Bug','或點上面的靈感'); $('bug').focus(); return }
+  if(!server.open||!server.screen){ noteUntil=0; paint(); return }
+  $('bug').blur(); state='sending'; noteUntil=0; $('pad').classList.add('go'); navigator.vibrate?.(30); paint();
+  const reset=()=>{ $('pad').classList.remove('go'); $('rocket').style.transform='' }; setTimeout(reset,650);
+  try{
+    const r=await call('/fire',{device,text,color,power});
+    if(r.ok||r.error==='waiting'){ shot=r.shot; server.ahead=r.ahead; state='waiting'; paint(); poll(); return }
+    state='ready'; paint();
+    note(...({cooldown:['稍等一下再發','讓大家輪流放'],full:['現場太熱鬧了','排隊已滿，幾秒後再試'],closed:['主持人暫停了發射','等一下再來一發'],noscreen:['大螢幕還沒準備好','稍等一下就能發射'],empty:['先寫下一個 Bug','']}[r.error]||['沒有發射成功','再滑一次試試']));
+  }catch{ state='ready'; paint(); note('沒有送出去','請確認 Wi-Fi，再滑一次'); }
+}
+async function poll(){
+  clearTimeout(timer);
+  try{
+    server=await call('/status?device='+device); fails=0;
+    if(state==='ready'&&server.waiting){ shot=server.waiting; state='waiting' }
+    if(state==='waiting'&&!server.waiting){
+      const mine=server.launched===shot; state='ready';
+      if(mine){ $('bug').value=''; navigator.vibrate?.([60,60,120]); server.mode==='count'?note('已加入倒數齊射','歸零時一起升空'):note('你的煙火升空了！','抬頭看大螢幕',3600) }
+      else note('這一發沒有升空','再滑一次試試');
+    }
+  }catch{ fails++ }
+  paint(); clearTimeout(timer); timer=setTimeout(poll,state==='waiting'?700:document.hidden?8000:3000);
+}
+
+/* 往上滑 */
+let from=null;
+$('pad').addEventListener('pointerdown',e=>{ if(state!=='ready') return; from={y:e.clientY,t:performance.now(),trail:[[performance.now(),e.clientY]]}; $('pad').setPointerCapture(e.pointerId) });
+$('pad').addEventListener('pointermove',e=>{ if(!from) return; const now=performance.now(); from.trail.push([now,e.clientY]); while(from.trail.length>2&&now-from.trail[0][0]>120) from.trail.shift(); $('rocket').style.transform=`translateY(${Math.min(12,e.clientY-from.y)}px)` });
+$('pad').addEventListener('pointerup',e=>{ if(!from) return; const f=from; from=null; const [t,y]=f.trail[0], speed=(y-e.clientY)/Math.max(16,performance.now()-t), dist=f.y-e.clientY;
+  if(dist>70||(dist>24&&speed>.5)) fire(Math.min(1,Math.max(0,(speed-.3)/2.4))); if(state!=='sending') $('rocket').style.transform='' });
+$('pad').addEventListener('pointercancel',()=>{ from=null; $('rocket').style.transform='' });
+$('send').addEventListener('click',()=>fire(.5));
+$('bug').addEventListener('input',()=>{ noteUntil=0; paint() });
+$('bug').addEventListener('keydown',e=>{ if(e.key==='Enter'&&!e.isComposing) $('bug').blur() });
+$('ideas').append(...IDEAS.map(t=>{ const b=document.createElement('button'); b.type='button'; b.textContent=t; b.onclick=()=>{ $('bug').value=t; noteUntil=0; paint() }; return b }));
+$('colors').append(...COLORS.map(([hex,name],i)=>{ const l=document.createElement('label'), r=document.createElement('input'), s=document.createElement('span'); r.type='radio'; r.name='color'; r.id='color-'+i; r.checked=i===color; r.setAttribute('aria-label',name); r.onchange=()=>{ color=i; put('color',i); paint() }; s.style.setProperty('--k',hex); l.append(r,s); return l }));
+addEventListener('visibilitychange',()=>{ if(!document.hidden) poll() });
+paint(); poll();
+}
+</script>
+</body>
+</html>
