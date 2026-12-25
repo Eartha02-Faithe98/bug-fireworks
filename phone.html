@@ -39,6 +39,17 @@ fieldset input:focus-visible+span{outline:3px solid #fff;outline-offset:2px}
 @keyframes up{0%{transform:translateY(10px);opacity:0}50%{opacity:.9}100%{transform:translateY(-12px);opacity:0}}
 #send{min-height:52px;border:1px solid var(--line);border-radius:12px;background:var(--panel);font-size:17px}
 #send:disabled{opacity:.5}
+#send{touch-action:none;user-select:none;-webkit-user-select:none}
+#hint.warn{color:#ffd166}#hint.warn small{color:#ffe7ae}
+.off #rocket{opacity:.4}.off #arrow{visibility:hidden}
+/* 平板和電腦：字和按鈕放大，不要縮在中間一小條 */
+@media(min-width:700px) and (min-height:740px){main{max-width:700px;gap:18px}h1{font-size:33px}input{height:73px;font-size:24px}#ideas button,legend{font-size:19px}#ideas button{min-height:55px;border-radius:40px}fieldset label{width:55px;height:55px}fieldset span{width:35px;height:35px}fieldset input:checked+span{width:48px;height:48px}#hint{font-size:24px}#hint small{font-size:19px}#rocket{font-size:25px;padding:18px 25px}#send{min-height:65px;font-size:21px}}
+@media(min-width:1000px) and (min-height:860px){main{max-width:840px;gap:20px}h1{font-size:38px}input{height:84px;font-size:28px}#ideas button,legend{font-size:22px}#ideas button{min-height:64px;border-radius:40px}fieldset label{width:64px;height:64px}fieldset span{width:41px;height:41px}fieldset input:checked+span{width:55px;height:55px}#hint{font-size:28px}#hint small{font-size:22px}#rocket{font-size:29px;padding:20px 29px}#send{min-height:75px;font-size:25px}}
+/* 矮螢幕、分割畫面、橫放 */
+@media(max-height:600px),(max-width:340px){main{gap:9px;padding-top:max(12px,env(safe-area-inset-top));padding-bottom:max(12px,env(safe-area-inset-bottom))}h1{font-size:21px}input{height:50px}#pad{min-height:180px}}
+@media(max-height:480px) and (max-width:479px){h1,#ideas,#arrow{display:none}#pad{min-height:130px}#hint{top:10px}}
+@media(max-height:380px) and (max-width:479px){#hint small{display:none}}
+@media(max-height:520px) and (min-width:480px){main{display:grid;max-width:940px;height:100%;grid-template:auto auto auto auto 1fr auto/1fr 1fr;gap:9px 20px;padding-left:max(18px,env(safe-area-inset-left));padding-right:max(18px,env(safe-area-inset-right))}main>*{grid-column:1}#ideas{margin:0;padding:2px 0}#pad{grid-column:2;grid-row:1/6;min-height:0}#send{grid-column:2;grid-row:6}#arrow{margin-bottom:8px}}
 @media(prefers-reduced-motion:reduce){#arrow{animation:none}.go #rocket{transition:opacity .2s;transform:none!important}}
 </style>
 </head>
@@ -59,73 +70,112 @@ fieldset input:focus-visible+span{outline:3px solid #fff;outline-offset:2px}
 {
 const $=id=>document.getElementById(id);
 const COLORS=[['#ff6b4a','珊瑚紅'],['#ffd166','金黃'],['#6ee7c0','薄荷綠'],['#6cc8ff','天藍'],['#ff8fb1','粉紅'],['#fff1cf','米白'],['#c6f06a','萊姆綠']];
-const IDEAS=['週五下午部署','需求又改了','NullPointerException','merge conflict','在我電腦上可以跑','while (true)','時區又算錯了','404 Not Found'];
+const IDEAS=['週五下午部署','需求又改了','NullPointerException','merge conflict','在我電腦上可以跑','while (true)','時區又算錯了','404 Not Found','忘了備份','又要加班','AI 說它很確定','git blame','node_modules','抓不到的 bug','git push --force','咖啡不夠'];
 const get=k=>{ try{ return localStorage.getItem('bugfw-'+k) }catch{ return null } }, put=(k,v)=>{ try{ localStorage.setItem('bugfw-'+k,v) }catch{} };
 let device=get('device'); if(!/^[a-z0-9]{12,40}$/.test(device||'')){ device=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>(b%36).toString(36)).join(''); put('device',device) }
 let color=Number(get('color')??Math.floor(Math.random()*7)); if(!(color>=0&&color<7)) color=0;
+const room=location.pathname.match(/^\/r\/([a-z0-9]{6})$/i)?.[1].toUpperCase();   // 有房間代碼就是線上版，沒有就是現場版
+let idea=IDEAS[Math.floor(Math.random()*IDEAS.length)];   // 還沒寫字時，火箭上先放一句，直接滑也能發射
+const PC=matchMedia('(hover:hover) and (pointer:fine)').matches;   // 用滑鼠和鍵盤的電腦
+let rtt=300;   // 這支手機的網路來回時間，網路慢就多等一下
 let state='ready', shot=0, fails=0, server={open:true,mode:'idle',screen:true}, timer, noteUntil=0;
 
-function say(a,b=''){ $('hint').replaceChildren(a); if(b){ const s=document.createElement('small'); s.textContent=b; $('hint').append(s) } }
+function say(a,b='',warn=false){ $('hint').classList.toggle('warn',warn); $('hint').replaceChildren(a); if(b){ const s=document.createElement('small'); s.textContent=b; $('hint').append(s) } }
 function paint(){
   document.documentElement.style.setProperty('--c',COLORS[color][0]);
-  $('rocket').textContent=$('bug').value.trim()||'先寫下一個 Bug';
-  const busy=state!=='ready'; $('pad').classList.toggle('busy',busy); $('send').disabled=busy;
+  $('rocket').textContent=$('bug').value.trim()||idea;
+  const busy=state!=='ready'; $('pad').classList.toggle('busy',busy); $('send').disabled=busy; $('pad').classList.toggle('off',!server.screen||!server.open||!!server.missing||fails>1);
   if(Date.now()<noteUntil) return;
-  if(fails>1) say('連線中斷，正在重試','請確認手機還連著現場的 Wi-Fi');
+  if(fails>1) say('連線中斷，正在重試',room?'請確認手機可以上網':'請確認手機還連著現場的 Wi-Fi',true);
   else if(state==='sending') say('點火中');
-  else if(state==='waiting') server.mode==='count'?say('倒數中，看大螢幕！','你的 Bug 會在歸零時一起升空'):server.ahead>0?say(`前面還有 ${server.ahead} 發`,'輪到你時手機會提醒'):say('準備升空，看大螢幕！');
-  else if(!server.screen) say('大螢幕還沒準備好','稍等一下就能發射');
-  else if(!server.open) say('主持人暫停了發射','等一下再來一發');
+  else if(state==='waiting') !server.screen?say('大螢幕暫時看不到','大螢幕回到畫面後，你的煙火就會升空',true):server.mode==='count'?say('倒數中，看大螢幕！','你的 Bug 會在歸零時一起升空'):server.ahead>0?say(`前面還有 ${server.ahead} 發`,'輪到你時手機會提醒'):say('準備升空，看大螢幕！');
+  else if(server.missing) say('找不到這場煙火','請重新掃描大螢幕上的 QR code',true);
+  else if(!server.screen) say('大螢幕還沒準備好','請在電腦上打開煙火網頁，並讓它留在畫面上',true);
+  else if(!server.open) say('主持人暫停了發射','等一下再來一發',true);
   else if(server.mode==='count') say('倒數中！','現在發射，歸零時一起升空');
   else if(server.mode==='finale') say('新年快樂！','繼續往上滑，一起放煙火');
-  else say('往上滑，發射','滑得越快，煙火越大');
+  else say(PC?'按 Enter 發射':'往上滑，發射',$('bug').value.length>=40?'已經寫滿 40 字，後面的字不會出現':$('bug').value.trim()?PC?'也可以按住火箭往上拖，越快煙火越大':'滑得越快，煙火越大':'還沒寫也沒關係，會發射火箭上的字');
 }
-function note(a,b,ms=2600){ noteUntil=0; paint(); say(a,b); noteUntil=Date.now()+ms; setTimeout(paint,ms+20) }
+function note(a,b,ms=2600,warn=true){ noteUntil=0; paint(); say(a,b,warn); noteUntil=Date.now()+ms; setTimeout(paint,ms+20) }
 async function call(url,body){
   const stop=new AbortController(), t=setTimeout(()=>stop.abort(),6000);
   try{ const r=await fetch(url,{signal:stop.signal,cache:'no-store',...(body&&{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})}); return {ok:r.ok,...await r.json()} } finally{ clearTimeout(t) }
 }
 async function fire(power){
-  if(state!=='ready') return; const text=$('bug').value.trim();
-  if(!text){ note('先寫下一個 Bug','或點上面的靈感'); $('bug').focus(); return }
-  if(!server.open||!server.screen){ noteUntil=0; paint(); return }
-  $('bug').blur(); state='sending'; noteUntil=0; $('pad').classList.add('go'); navigator.vibrate?.(30); paint();
+  if(state!=='ready') return; const text=$('bug').value.trim()||idea;
+  if(!PC) $('bug').blur();
+  if(!server.open||!server.screen||server.missing){ noteUntil=0; paint(); navigator.vibrate?.([40,60,40]); $('hint').animate?.([{transform:'none'},{transform:'translateX(-8px)'},{transform:'translateX(8px)'},{transform:'none'}],{duration:180,iterations:2}); return }
+  state='sending'; noteUntil=0; $('pad').classList.add('go'); navigator.vibrate?.(30); paint();
   const reset=()=>{ $('pad').classList.remove('go'); $('rocket').style.transform='' }; setTimeout(reset,650);
   try{
-    const r=await call('/fire',{device,text,color,power});
-    if(r.ok||r.error==='waiting'){ shot=r.shot; server.ahead=r.ahead; state='waiting'; paint(); poll(); return }
+    const r=await link.fire({text,color,power});
+    if(r.ok||r.error==='waiting'){ shot=r.shot; server.ahead=r.ahead; state='waiting'; paint(); link.sync(); return }
     state='ready'; paint();
-    note(...({cooldown:['稍等一下再發','讓大家輪流放'],full:['現場太熱鬧了','排隊已滿，幾秒後再試'],closed:['主持人暫停了發射','等一下再來一發'],noscreen:['大螢幕還沒準備好','稍等一下就能發射'],empty:['先寫下一個 Bug','']}[r.error]||['沒有發射成功','再滑一次試試']));
-  }catch{ state='ready'; paint(); note('沒有送出去','請確認 Wi-Fi，再滑一次'); }
+    note(...({waiting:['上一發還在排隊','升空後就能再發'],cooldown:['稍等一下再發','讓大家輪流放'],full:['現場太熱鬧了','排隊已滿，幾秒後再試'],closed:['主持人暫停了發射','等一下再來一發'],noscreen:['大螢幕還沒準備好','稍等一下就能發射'],empty:['先寫下一個 Bug','']}[r.error]||['沒有發射成功','再滑一次試試']));
+  }catch{ state='ready'; paint(); note('沒有送出去',room?'請確認手機可以上網，再滑一次':'請確認 Wi-Fi，再滑一次'); }
 }
-async function poll(){
-  clearTimeout(timer);
-  try{
-    server=await call('/status?device='+device); fails=0;
-    if(state==='ready'&&server.waiting){ shot=server.waiting; state='waiting' }
-    if(state==='waiting'&&!server.waiting){
-      const mine=server.launched===shot; state='ready';
-      if(mine){ $('bug').value=''; navigator.vibrate?.([60,60,120]); server.mode==='count'?note('已加入倒數齊射','歸零時一起升空'):note('你的煙火升空了！','抬頭看大螢幕',3600) }
-      else note('這一發沒有升空','再滑一次試試');
-    }
-  }catch{ fails++ }
-  paint(); clearTimeout(timer); timer=setTimeout(poll,state==='waiting'?700:document.hidden?8000:3000);
+function update(s){   // 收到伺服器的最新狀態
+  server=s; fails=0;
+  if(state==='ready'&&server.waiting){ shot=server.waiting; state='waiting' }
+  if(state==='waiting'&&!server.waiting){
+    const mine=server.launched===shot||!server.launched; state='ready';
+    if(mine){ $('bug').value=''; idea=IDEAS[(IDEAS.indexOf(idea)+1)%IDEAS.length]; navigator.vibrate?.([60,60,120]); server.mode==='count'?note('已加入倒數齊射','歸零時一起升空',2600,false):note('你的煙火升空了！','抬頭看大螢幕',3600,false) }
+    else note('這一發沒有升空','再滑一次試試');
+  }
+  paint();
+}
+function lan(){   // 現場版：定時詢問
+  const sync=async()=>{
+    clearTimeout(timer);
+    try{ update(await call('/status?device='+device)) }catch{ fails++; paint() }
+    clearTimeout(timer); timer=setTimeout(sync,state==='waiting'?700:document.hidden?8000:3000);
+  };
+  return { sync, fire:shot=>call('/fire',{device,...shot}) };
+}
+function cloud(){   // 線上版：持續連線，由伺服器主動通知
+  const QUIET=125000; let ws, heard=0, wait=800, id=0, joined=false, everJoined=false; const asks=new Map();
+  const drop=()=>{ const old=ws; ws=null; joined=false; for(const a of asks.values()) a.no(); asks.clear(); try{ old?.close() }catch{} };
+  const retry=()=>{ clearTimeout(timer); fails++; paint(); if(document.hidden) return; timer=setTimeout(connect,wait*(.6+Math.random()*.8)); wait=Math.min(everJoined?10000:60000,wait*1.7) };
+  const connect=()=>{
+    clearTimeout(timer); drop(); heard=Date.now();
+    const mine=ws=new WebSocket(location.origin.replace(/^http/,'ws')+'/ws/'+room+'?d='+device);
+    mine.onmessage=e=>{ if(mine!==ws) return; heard=Date.now(); if(e.data==='hb') return; const d=JSON.parse(e.data);
+      if(d.t==='status'){ joined=everJoined=true; wait=800; update(d) } else if(d.t==='fired'){ asks.get(d.id)?.yes({ok:!d.error,...d}); asks.delete(d.id) } };
+    mine.onclose=()=>{ if(mine!==ws) return; drop(); retry() };
+  };
+  setInterval(()=>{ if(!document.hidden&&ws&&server.screen&&Date.now()-heard>QUIET){ drop(); retry() } },15000);   // 伺服器約 50 秒會送一次心跳；手機不主動送，節省用量
+  addEventListener('online',()=>{ wait=800; if(!joined) connect() });
+  return {
+    sync(){ if(!ws||ws.readyState>1||Date.now()-heard>QUIET) connect() },
+    fire:shot=>new Promise((yes,no)=>{
+      if(!joined||ws?.readyState!==1){ no(); return } const n=++id, t0=performance.now(); asks.set(n,{yes:r=>{ rtt=rtt*.6+(performance.now()-t0)*.4; yes(r) },no}); ws.send(JSON.stringify({t:'fire',id:n,...shot}));
+      setTimeout(()=>{ if(asks.delete(n)){ no(); connect() } },Math.min(15000,6000+rtt*6)) })
+  };
 }
 
-/* 往上滑 */
+/* 往上滑：從發射區或下方按鈕開始都可以 */
 let from=null;
-$('pad').addEventListener('pointerdown',e=>{ if(state!=='ready') return; from={y:e.clientY,t:performance.now(),trail:[[performance.now(),e.clientY]]}; $('pad').setPointerCapture(e.pointerId) });
-$('pad').addEventListener('pointermove',e=>{ if(!from) return; const now=performance.now(); from.trail.push([now,e.clientY]); while(from.trail.length>2&&now-from.trail[0][0]>120) from.trail.shift(); $('rocket').style.transform=`translateY(${Math.min(12,e.clientY-from.y)}px)` });
-$('pad').addEventListener('pointerup',e=>{ if(!from) return; const f=from; from=null; const [t,y]=f.trail[0], speed=(y-e.clientY)/Math.max(16,performance.now()-t), dist=f.y-e.clientY;
-  if(dist>70||(dist>24&&speed>.5)) fire(Math.min(1,Math.max(0,(speed-.3)/2.4))); if(state!=='sending') $('rocket').style.transform='' });
-$('pad').addEventListener('pointercancel',()=>{ from=null; $('rocket').style.transform='' });
+const lift=y=>{ from.y-y>from.far&&(from.far=from.y-y); $('rocket').style.transform=`translateY(${Math.min(12,y-from.y)}px)` };
+const release=(y,cancelled)=>{ const f=from; from=null; if(!f) return;
+  const [t,y0]=f.trail[0], speed=(y0-y)/Math.max(16,performance.now()-t), dist=cancelled?f.far:f.y-y;   // 系統中途取消觸控時，用已經滑過的距離判斷
+  if(dist>36||(dist>16&&speed>.35)) fire(Math.min(1,Math.max(0,(speed-.3)/2.4)));
+  else if(dist>6) note('再往上滑一點','或按下面的按鈕發射',1800);
+  if(state!=='sending') $('rocket').style.transform='' };
+for(const area of [$('pad'),$('send')]){
+  area.addEventListener('pointerdown',e=>{ if(state!=='ready'||!e.isPrimary) return; from={y:e.clientY,far:0,trail:[[performance.now(),e.clientY]]}; area.setPointerCapture(e.pointerId) });
+  area.addEventListener('pointermove',e=>{ if(!from||!e.isPrimary) return; const now=performance.now(); from.trail.push([now,e.clientY]); while(from.trail.length>2&&now-from.trail[0][0]>120) from.trail.shift(); lift(e.clientY) });
+  area.addEventListener('pointerup',e=>{ if(e.isPrimary) release(e.clientY,false) });
+  area.addEventListener('pointercancel',e=>{ if(from&&e.isPrimary) release(from.trail[from.trail.length-1][1],true) });
+}
 $('send').addEventListener('click',()=>fire(.5));
 $('bug').addEventListener('input',()=>{ noteUntil=0; paint() });
-$('bug').addEventListener('keydown',e=>{ if(e.key==='Enter'&&!e.isComposing) $('bug').blur() });
+$('bug').addEventListener('keydown',e=>{ if(e.key!=='Enter'||e.isComposing||e.keyCode===229||e.repeat) return; if(PC){ fire(.6); $('bug').focus() } else $('bug').blur() });   // 選字時的 Enter 不算
+if(PC){ $('send').textContent='發射'; $('bug').focus() }
 $('ideas').append(...IDEAS.map(t=>{ const b=document.createElement('button'); b.type='button'; b.textContent=t; b.onclick=()=>{ $('bug').value=t; noteUntil=0; paint() }; return b }));
 $('colors').append(...COLORS.map(([hex,name],i)=>{ const l=document.createElement('label'), r=document.createElement('input'), s=document.createElement('span'); r.type='radio'; r.name='color'; r.id='color-'+i; r.checked=i===color; r.setAttribute('aria-label',name); r.onchange=()=>{ color=i; put('color',i); paint() }; s.style.setProperty('--k',hex); l.append(r,s); return l }));
-addEventListener('visibilitychange',()=>{ if(!document.hidden) poll() });
-paint(); poll();
+const link=room?cloud():lan();
+addEventListener('visibilitychange',()=>{ if(!document.hidden) link.sync() });
+paint(); link.sync();
 }
 </script>
 </body>

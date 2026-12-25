@@ -6,20 +6,19 @@
 const http = require('http'), fs = require('fs'), os = require('os'), path = require('path');
 const { spawn } = require('child_process');
 const qr = require('./qr.js');
+const { COOLDOWN, MAX_PENDING, isDevice, MODES, clean, color, power } = require('./rules.js');
 
 const arg = name => { const i = process.argv.indexOf('--' + name); return i < 0 ? undefined : process.argv[i + 1]; };
 let port = Number(arg('port')) || 3000;
 const publicUrl = (arg('url') || '').replace(/\/+$/, '');
 
-const MAX_CHARS = 40;          // 每則字數
-const COOLDOWN = 1500;         // 同一支手機升空後，隔多久才能再發（毫秒）
-const MAX_PENDING = 150;       // 全場最多排隊幾發
 const IP_LIMIT = [12, 10000];  // 同一個 IP 在 10 秒內最多幾發
 
 const pending = new Map();     // 編號 -> {n, device, text, color, power}
 const devices = new Map();     // 手機 -> {seen, waiting, launched, readyAt}
 const ips = new Map();         // IP -> 最近發射的時間
-const screens = new Set();
+const screens = new Map();   // 連線 → 大螢幕的編號
+const hidden = new Set();    // 被切到背景的大螢幕
 let shotNo = Date.now(), screenGone = 0, open = true, mode = 'idle';
 
 /* ---------- 網址 ---------- */
@@ -53,25 +52,18 @@ function isLocal(req) {
   return /^(::1|127\.|::ffff:127\.)/.test(ip) && /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(req.headers.host || '')
     && !req.headers['x-forwarded-for'] && !req.headers['cf-connecting-ip'];
 }
-const seg = new Intl.Segmenter('zh-Hant', { granularity: 'grapheme' });
-function clean(raw) {
-  if (typeof raw !== 'string') return '';
-  const t = raw.normalize('NFC').replace(/[\p{Cc}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069\u200b\ufeff]/gu, ' ')
-    .replace(/(\p{M}{2})\p{M}+/gu, '$1').replace(/\s+/g, ' ').trim();
-  return [...seg.segment(t)].slice(0, MAX_CHARS).map(s => s.segment).join('').trim();
-}
-const DEVICE = /^[a-z0-9]{12,40}$/;
 function device(id) {
   let d = devices.get(id);
+  if (!d && devices.size > 5000) for (const [k, v] of devices) { if (!v.waiting) devices.delete(k); if (devices.size < 4000) break; }   // 防止有人用假編號塞滿記憶體
   if (!d) devices.set(id, d = { seen: 0, waiting: 0, launched: 0, readyAt: 0 });
   d.seen = Date.now(); return d;
 }
 const online = () => { const t = Date.now() - 12000; let n = 0; for (const d of devices.values()) if (d.seen > t) n++; return n; };
-const screenReady = () => screens.size > 0 || Date.now() - screenGone < 6000;
+const screenReady = () => [...screens.values()].some(id => !hidden.has(id)) || (!screens.size && Date.now() - screenGone < 6000);
 const ahead = n => { let k = 0; for (const p of pending.keys()) if (p < n) k++; return k; };
 
 /* ---------- 大螢幕 ---------- */
-const push = (event, data) => { const s = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`; for (const r of screens) r.write(s); };
+const push = (event, data) => { const s = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`; for (const r of screens.keys()) r.write(s); };
 const info = () => ({ urls: urls(), online: online(), open });
 const publicShot = p => ({ n: p.n, text: p.text, color: p.color, power: p.power });
 setInterval(() => push('info', info()), 2000).unref();
@@ -83,7 +75,7 @@ setInterval(() => {
 
 /* ---------- 手機發射 ---------- */
 function fire(req, res, body) {
-  if (!body || !DEVICE.test(body.device || '')) return send(res, 400, { error: 'bad' });
+  if (!body || !isDevice(body.device)) return send(res, 400, { error: 'bad' });
   const text = clean(body.text), d = device(body.device), now = Date.now();
   if (!text) return send(res, 400, { error: 'empty' });
   if (!open) return send(res, 409, { error: 'closed' });
@@ -98,13 +90,12 @@ function fire(req, res, body) {
     list.push(now); ips.set(ip, list);
   }
   const shot = { n: ++shotNo, device: body.device, text,
-    color: Number.isInteger(body.color) ? Math.min(6, Math.max(0, body.color)) : 0,
-    power: Number.isFinite(body.power) ? Math.min(1, Math.max(0, body.power)) : .5 };
+    color: color(body.color), power: power(body.power) };
   pending.set(shot.n, shot); d.waiting = shot.n; push('shot', publicShot(shot));
   send(res, 200, { shot: shot.n, ahead: pending.size - 1 });
 }
 function status(res, id) {
-  if (!DEVICE.test(id || '')) return send(res, 400, { error: 'bad' });
+  if (!isDevice(id)) return send(res, 400, { error: 'bad' });
   const d = device(id);
   send(res, 200, { open, mode, screen: screenReady(), waiting: d.waiting, ahead: d.waiting ? ahead(d.waiting) : 0, launched: d.launched });
 }
@@ -125,20 +116,21 @@ const server = http.createServer((req, res) => {
     if (at === 'GET /favicon.ico') { res.writeHead(204, HEAD); return res.end(); }
     if (!isLocal(req)) return send(res, 404, { error: 'not found' });
 
-    if (at === 'GET /screen') return send(res, 200, file('index.html').replace('<body>', '<body data-live>'), 'text/html; charset=utf-8');
+    if (at === 'GET /screen') return send(res, 200, file('index.html').replace('<body>', '<body data-live="lan">'), 'text/html; charset=utf-8');
     if (at === 'GET /qr.svg') return send(res, 200, qr.svg((u.searchParams.get('u') || '').slice(0, 200)), 'image/svg+xml');
     if (at === 'POST /screen/launched') return readJson(req, b => { if (Array.isArray(b?.shots)) b.shots.forEach(launched); send(res, 200, {}); });
     if (at === 'POST /screen/state') return readJson(req, b => {
       if (typeof b?.open === 'boolean') open = b.open;
-      if (['idle', 'count', 'finale'].includes(b?.mode)) mode = b.mode;
+      if (MODES.includes(b?.mode)) mode = b.mode;
+      if (typeof b?.id === 'string' && [...screens.values()].includes(b.id)) hidden[b.hidden === true ? 'add' : 'delete'](b.id);
       push('info', info()); send(res, 200, {});
     });
     if (at === 'GET /screen/events') {
       res.writeHead(200, { ...HEAD, 'Content-Type': 'text/event-stream; charset=utf-8', Connection: 'keep-alive' });
-      res.write('retry: 1000\n\n'); screens.add(res);
+      res.write('retry: 1000\n\n'); screens.set(res, (u.searchParams.get('id') || '').slice(0, 40));
       res.write(`event: info\ndata: ${JSON.stringify(info())}\n\n`);
       for (const p of pending.values()) res.write(`event: shot\ndata: ${JSON.stringify(publicShot(p))}\n\n`);   // 重新整理後補發還沒升空的
-      req.on('close', () => { screens.delete(res); screenGone = Date.now(); });
+      req.on('close', () => { const id = screens.get(res); screens.delete(res); if (![...screens.values()].includes(id)) hidden.delete(id); screenGone = Date.now(); });
       return;
     }
     send(res, 404, { error: 'not found' });

@@ -24,7 +24,7 @@ function errorCodes(data, n) {
 }
 
 function codewords(text) {
-  const bytes = [...Buffer.from(text, 'utf8')];
+  const bytes = [...new TextEncoder().encode(text)];
   const version = SPEC.findIndex(s => s && s[1] * s[2] - 2 >= bytes.length);
   if (version < 0) throw new Error('網址太長，無法產生 QR code');
   const [ecLen, blocks, size] = SPEC[version], total = blocks * size;
